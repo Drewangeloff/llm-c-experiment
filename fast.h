@@ -27,13 +27,23 @@ typedef struct {
     float scales[F/32];
 } Projection;
 
+/* Spend code space on the inner loop while keeping GCC's CLI small. */
+#if defined(__GNUC__) && !defined(__clang__) && defined(__AVX2__)
+__attribute__((optimize("O3")))
+#endif
 static void multiply(void *arg, size_t part) {
     const Projection *p = arg;
     int start = p->count * part / threads;
     int end = p->count * (part+1) / threads;
     const int8_t *r = p->rows + start*p->stride;
-    for (int i=start; i<end; i++, r+=p->stride)
+    for (int i=start; i<end; i++, r+=p->stride) {
+#if defined(__AVX2__) && !defined(EFI)
+        const int8_t *ahead = i+1 < end ? r+p->stride : r;
+        p->out[i] = row_dot(r,p->vec,p->scales,p->cols,ahead);
+#else
         p->out[i] = row_dot(r,p->vec,p->scales,p->cols);
+#endif
+    }
 }
 
 static const Byte *project(const Byte *w, float *out, const float *in, int rows, int cols) {

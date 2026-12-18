@@ -52,7 +52,11 @@ int main(void) {
             a[b%4] = fmaf(dot,w*scales[b],a[b%4]);
         }
         float want = (a[0]+a[1])+(a[2]+a[3]);
+#if defined(__AVX2__)
+        float got = row_dot(r,vec,scales,n,r);
+#else
         float got = row_dot(r,vec,scales,n);
+#endif
         if (got != want) {
             fprintf(stderr,"row_dot %d-byte scales, cols=%d, trial=%d: %a vs %a\n",
                     scale_bytes,n,k,got,want);
