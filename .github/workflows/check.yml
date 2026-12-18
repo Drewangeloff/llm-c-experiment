@@ -11,22 +11,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the UEFI linker
+      - name: Install the UEFI linker and assembler
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends lld
-      - name: Build both terminal modes and the x64 UEFI app
+          sudo apt-get install -y --no-install-recommends lld nasm
+      - name: Build the terminal modes and the x64 UEFI app
         run: |
           make CC=clang llm llm-q8 efi
-          wc -c llm llm-q8 build/BOOTX64.EFI
+          make CC=gcc llm-fast
+          wc -c llm llm-q8 llm-fast build/BOOTX64.EFI
       - name: Test with the pinned Qwen checkpoint
         run: |
           python3 -m venv build/venv
           build/venv/bin/pip install numpy
           make model PYTHON=build/venv/bin/python
           make check
+          make CC=gcc check-fast
           ./llm-q8 -m model.asmbin --raw -p 'The capital of France is' -n 1 | grep -Fx ' Paris'
       - name: Check memory and undefined behavior
         run: |
           clang -std=c11 -O2 -fno-math-errno -fsanitize=address,undefined -fno-sanitize-recover=all llm.c -o build/san
           ./build/san -m model.asmbin --raw -p 'Hello' -n 2
+      - name: Fetch the original assembly release for comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: alesha-pro/llm.asm
+          ref: 48feccbfd57cb669440f31ff64958d95bb8b848e
+          path: build/upstream
+          persist-credentials: false
+      - name: Compare native x86-64 generation with the original assembly
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+          make -C build/upstream inference FAST_Q8=1
+          python3 tests/bench.py build/upstream/build/asm-llm --threads 1 2 --rounds 3

@@ -96,6 +96,9 @@ static float scale(const int8_t *end, int block) {
     return h & 32768 ? -x : x;
 }
 
+#ifdef LLM_FAST
+#include "fast.h"
+#else
 static const Byte *project(const Byte *w, float *out, const float *in, int rows, int cols) {
 #if FAST_Q8
     static int8_t vec[F];
@@ -143,12 +146,18 @@ static const Byte *project(const Byte *w, float *out, const float *in, int rows,
     }
     return w;
 }
+#endif
 
 static float dot(const float *x, const float *y, int n) {
 #if FAST_Q8
     /* Preserve the reduction order before rounding the next activation. */
     float a[32] = {0};
+#ifdef LLM_FAST
+    for (int i=0; i<n; i+=32)
+        for (int k=0; k<32; k++) a[k] = __builtin_fmaf(x[i+k],y[i+k],a[k]);
+#else
     for (int i=0; i<n; i++) a[i%32] += x[i]*y[i];
+#endif
     for (int i=0; i<8; i++) a[i] = (a[i]+a[i+8])+(a[i+16]+a[i+24]);
     for (int i=0; i<4; i++) a[i] += a[i+4];
     float sum = (a[0]+a[1])+(a[2]+a[3]);
@@ -213,7 +222,13 @@ static void rotate(float *x, const float *norm, int width) {
 
 static float keys[L][T][KV], values[L][T][KV], logits[V];
 static void forward(ID token, int pos, int predict) {
+#ifdef LLM_FAST
+    /* Adjacent matrices share an input. Pack it and launch workers once. */
+    static float x[D], z[D], q[Q+2*KV], att[Q], score[T], gate[2*F];
+    float *up = gate+F;
+#else
     static float x[D], z[D], q[Q], att[Q], score[T], gate[F], up[F];
+#endif
     const int8_t *r = (const int8_t *)embedding + token*(D+D/32*scale_bytes);
     for (int i=0; i<D; i++) x[i] = r[i]*scale(r+D,i/32);
 
@@ -227,9 +242,15 @@ static void forward(ID token, int pos, int predict) {
         const float *norm = (const void *)w;
         w += (2*D+2*H)*4;
         rms(z,x,norm,D);
+#ifdef LLM_FAST
+        w = project(w,q,z,Q+2*KV,D);
+        memcpy(keys[l][pos],q+Q,KV*sizeof(float));
+        memcpy(values[l][pos],q+Q+KV,KV*sizeof(float));
+#else
         w = project(w,q,z,Q,D);
         w = project(w,keys[l][pos],z,KV,D);
         w = project(w,values[l][pos],z,KV,D);
+#endif
         rotate(q,norm+D,Q);
         rotate(keys[l][pos],norm+D+H,KV);
 
@@ -261,8 +282,12 @@ static void forward(ID token, int pos, int predict) {
         w = project(w,z,att,D,Q);
         for (int i=0; i<D; i++) x[i] += z[i];
         rms(z,x,norm+D+2*H,D);
+#ifdef LLM_FAST
+        w = project(w,gate,z,2*F,D);
+#else
         w = project(w,gate,z,F,D);
         w = project(w,up,z,F,D);
+#endif
         for (int i=0; i<F; i++) {
             float g = gate[i], e = negexp(g<0 ? g : -g);
             gate[i] = g*(g<0 ? e : 1)/(1+e)*up[i];
@@ -453,7 +478,11 @@ static int run(const Byte *data, size_t bytes) {
 #ifndef EFI
 static int usage(int error) {
     fprintf(error ? stderr : stdout,
+#ifdef LLM_FAST
+        "llm-fast -m model.asmbin [-t 1..64] [-p text | --tokens ids] [-n count] [-c context]\n"
+#else
         "llm -m model.asmbin [-p text | --tokens ids] [-n count] [-c context]\n"
+#endif
         "    [--chat] [--raw] [--think] [--temp T] [--topp P] [--seed N]\n"
         "    [--print-tokens] [--dump-logits file]\n");
     return error;
@@ -487,11 +516,22 @@ int main(int argc, char **argv) {
                 if (same(a,"-n") && v <= 8192) limit = v;
                 else if (same(a,"-c") && v && v <= T) context = v;
                 else if (same(a,"--seed")) seed = v ? v : 42;
+#ifdef LLM_FAST
+                else if (same(a,"-t") && v >= 1 && v <= 64) threads = (int)v;
+                else return usage(1);
+#else
                 else if (!same(a,"-t") || v != 1) return usage(1);
+#endif
             }
         }
     }
     if (!model || (csv && (prompt || chat))) return usage(1);
+#ifdef LLM_FAST
+    if (!threads) {
+        long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+        threads = cpus <= 1 ? 1 : cpus > 8 ? 8 : (int)cpus;
+    }
+#endif
     if (!prompt && !chat) prompt = "Hello!";
     int fd = open(model,O_RDONLY);
     struct stat st;

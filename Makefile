@@ -20,6 +20,19 @@ llm: llm.c
 llm-q8: llm.c
 	$(CC) $(COMMON) $(CFLAGS) -DFAST_Q8=1 $< -o $@ $(LDFLAGS)
 
+ifneq ($(filter arm64 aarch64,$(shell uname -m)),)
+SIMD ?= -march=armv8.2-a+dotprod
+else
+SIMD ?= -mavx2 -mfma -mf16c
+endif
+ifneq ($(shell uname -s),Darwin)
+PARALLEL ?= -fopenmp
+endif
+FASTFLAGS ?= -O3 -fno-unroll-loops -ffp-contract=on
+
+llm-fast: llm.c fast.h neon.h avx2.h
+	$(CC) $(COMMON) $(FASTFLAGS) $(SIMD) $(PARALLEL) -DFAST_Q8=1 -DLLM_FAST $< -o $@ $(LDFLAGS)
+
 .PHONY: efi image boot check clean model
 model: model.asmbin
 
@@ -50,5 +63,15 @@ boot: image
 check: llm
 	sh tests/check.sh ./llm "$(MODEL)"
 
+.PHONY: check-simd check-fast
+check-simd: tests/simd.c neon.h avx2.h
+	mkdir -p build
+	$(CC) $(COMMON) $(FASTFLAGS) $(SIMD) $< -o build/simd -lm
+	./build/simd
+
+check-fast: llm-fast check-simd
+	sh tests/check.sh ./llm-fast "$(MODEL)"
+	sh tests/fast.sh ./llm-fast "$(MODEL)"
+
 clean:
-	rm -f llm llm-q8 build/llm.obj $(BOOT) build/chat.img
+	rm -f llm llm-q8 llm-fast build/simd build/llm.obj $(BOOT) build/chat.img
