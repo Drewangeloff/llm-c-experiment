@@ -41,3 +41,4 @@ check-train: train
 sizes: all
 	wc -c $(BUILD)/llm $(BUILD)/BOOTX64.EFI $(BUILD)/train
 include boot.mk
+include pc.mk

@@ -44,11 +44,37 @@ jobs:
         if: ${{ !cancelled() && hashFiles('model.asmbin') != '' }}
         run: |
           python3 v3/test_chat.py build/v3/llm model.asmbin build/upstream/build/asm-llm
+          python3 v3/test_formats.py build/v3/llm model.asmbin
           build/v3-static/llm -m model.asmbin -t 2 -p 'What is 2+2?' -n 8 | grep -Fx '2 + 2 = 4.'
           build/v3-fp32/llm -m model.asmbin -t 2 --raw -p 'The capital of France is' -n 1 | grep -Fx ' Paris'
       - name: Boot both the interactive disk and the one-shot optical image
         if: ${{ !cancelled() && hashFiles('model.asmbin') != '' }}
         run: make -C v3 check-boot
+
+  multiboot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: kvm-unit-tests/kvm-unit-tests
+          ref: e1cac567e28134673e623652a6123dc3ebd23dde
+          path: build/kvm
+          persist-credentials: false
+      - name: Link C application with the Multiboot startup runtime
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools qemu-system-x86 ovmf
+          make -C v3 multiboot
+      - name: Check the bare-metal kernel and hybrid BIOS and UEFI ISO
+        run: |
+          python3 -m venv build/venv
+          build/venv/bin/pip install numpy
+          make model PYTHON=build/venv/bin/python
+          make -C v3 check-pc
 
   gradients:
     runs-on: ubuntu-24.04

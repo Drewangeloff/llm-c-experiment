@@ -131,13 +131,6 @@ static void emit(const char *s, size_t n) {
     }
 }
 
-static void num(uint64_t x) {
-    char buf[21];
-    size_t i = sizeof buf;
-    do { buf[--i] = '0'+x%10; x /= 10; } while (x);
-    emit(buf+i,sizeof buf-i);
-}
-
 /* Read raw serial bytes, plus UCS-2 keys from the firmware console. */
 static int line(char *s, int cap) {
     static int cr;

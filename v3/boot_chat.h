@@ -4,6 +4,13 @@ static char *initial;
 static int position;
 static uint64_t ready_us;
 
+static void num(uint64_t x) {
+    char buf[21];
+    size_t i = sizeof buf;
+    do { buf[--i] = '0'+x%10; x /= 10; } while (x);
+    emit(buf+i,sizeof buf-i);
+}
+
 static void write_text(const char *s) {
     size_t n = 0;
     while (s[n]) n++;
@@ -175,6 +182,9 @@ static void chat_loop(void) {
     }
 }
 
+#ifdef PC
+#include "pc_chat.h"
+#else
 /* Descriptors can be larger than the UEFI 2.x minimum. Sum the pages
  * containing normal RAM and firmware data, excluding MMIO and holes. */
 static size_t ram_mib(void) {
@@ -271,3 +281,4 @@ finish:
     while (allocated) bs->release(pool[--allocated]);
     return error ? (UINT64_C(1)<<63) | 1 : 0;
 }
+#endif

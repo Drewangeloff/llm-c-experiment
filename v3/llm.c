@@ -19,8 +19,12 @@ static float temp, topp=.95f;
 static uint64_t seed=42;
 static ID ids[MAX_TOKENS];
 #ifdef EFI
+#ifdef PC
+#include "pc.h"
+#else
 int _fltused;
 #include "boot.h"
+#endif
 #define parallel boot_parallel
 #define allocate boot_alloc
 /* Firmware may only enable SSE2. Do intermediate work in FP64 there. */
@@ -176,7 +180,7 @@ static const Byte *project(const Byte *w,float *out,const float *x,int n,int k) 
         float mul=peak>=0x1p-121f ? 127/peak : 0;
         for (int i=j;i<j+32;i++) {
             float v=mul ? x[i]*mul : peak ? x[i]/peak*127 : 0;
-            quant[i]=(int8_t)(v>=-127.5f && v<=127.5f ? rounded(v) : 0);
+            quant[i]=(int8_t)(v>-127.5f && v<127.5f ? rounded(v) : 0);
         }
     }
 #endif
