@@ -1,0 +1,72 @@
+name: Pure C trilogy
+on:
+  push:
+    paths: ['v3/**', 'workers.h', 'model.sh', '.github/workflows/trilogy.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check out Fateev's original three programs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: alesha-pro/llm.asm
+          ref: 48feccbfd57cb669440f31ff64958d95bb8b848e
+          path: build/upstream
+          persist-credentials: false
+      - name: Build all three C programs and their assembly counterparts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends lld nasm mtools xorriso qemu-system-x86 ovmf musl-tools
+          make -C build/upstream inference os train
+          wc -c build/upstream/build/asm-llm build/upstream/build/asm-llm-os.elf build/upstream/build/asm-gpt-train
+          make -C v3 CC=gcc sizes
+          make -C v3 BUILD=../build/v3-fp32 FAST_Q8=0 CC=gcc inference os
+          make -C v3 BUILD=../build/v3-static CC=musl-gcc LDFLAGS=-static inference train
+          file build/v3-static/*
+          wc -c build/v3-static/*
+      - name: Compare training, checkpoints and sampling across implementations
+        run: python3 v3/test_train.py build/v3/train build/upstream/build/asm-gpt-train
+      - name: Prepare the pinned Q8 checkpoint
+        if: ${{ !cancelled() && hashFiles('build/v3/llm') != '' }}
+        run: |
+          python3 -m venv build/venv
+          build/venv/bin/pip install numpy
+          make model PYTHON=build/venv/bin/python
+      - name: Compare prompts, generated IDs, logits and chat with the Linux assembly
+        if: ${{ !cancelled() && hashFiles('model.asmbin') != '' }}
+        run: |
+          python3 v3/test_chat.py build/v3/llm model.asmbin build/upstream/build/asm-llm
+          build/v3-static/llm -m model.asmbin -t 2 -p 'What is 2+2?' -n 8 | grep -Fx '2 + 2 = 4.'
+          build/v3-fp32/llm -m model.asmbin -t 2 --raw -p 'The capital of France is' -n 1 | grep -Fx ' Paris'
+      - name: Boot both the interactive disk and the one-shot optical image
+        if: ${{ !cancelled() && hashFiles('model.asmbin') != '' }}
+        run: make -C v3 check-boot
+
+  gradients:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: alesha-pro/llm.asm
+          ref: 48feccbfd57cb669440f31ff64958d95bb8b848e
+          path: build/upstream
+          persist-credentials: false
+      - name: Run the original independent PyTorch CPU verifier against C
+        run: |
+          make -C v3 CC=gcc train
+          python3 -m venv build/venv
+          build/venv/bin/pip install numpy
+          build/venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
+          build/venv/bin/python build/upstream/scripts/verify_train_ref.py --bin build/v3/train --data v3/train.c

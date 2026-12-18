@@ -1,0 +1,74 @@
+"""Smoke-test a four-CPU OVMF chat disk or a one-shot UEFI optical image."""
+import pathlib
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import os
+
+
+def verify(vm, iso):
+    log = bytearray()
+    deadline = time.monotonic() + 360
+    cursor = 0
+
+    def expect(marker):
+        nonlocal cursor
+        while (at := log.find(marker, cursor)) < 0:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([vm.stdout], [], [], left)[0]:
+                raise SystemExit(f"Timeout waiting for {marker!r}: {log[-2048:]!r}")
+            block = os.read(vm.stdout.fileno(), 4096)
+            if not block:
+                raise SystemExit(f"QEMU exited before {marker!r}: {log[-2048:]!r}")
+            log.extend(block)
+            if any(s in log for s in (b"falling back", b"Invalid ", b"Cannot read")):
+                raise SystemExit(f"Boot failure: {log[-2048:]!r}")
+        cursor = at + len(marker)
+
+    expect(b"Loading MODEL.BIN")
+    expect(b"4/4 x86-64 cores online")
+    if iso:
+        for marker in (b"workers=2", b"Prompt: The capital of France is",
+                       b"PROMPT_TOKENS:785,6722,315,9625,374", b" Paris",
+                       b"GEN_TOKENS:12095", b"prefill: 5 tok", b"decode : 1 tok",
+                       b"cores=2) ctx=6/128", b"boot->1st-tok"):
+            expect(marker)
+    else:
+        expect(b"workers=3")
+        for command, reply in [(b"/help", b"Chat commands:"), (b"/think", b"think=1"),
+                               (b"/nothink", b"think=0"), (b"/cleax\br", b"ctx=0/2048"),
+                               (b"/new", b"history cleared"), (b"/reset", b"history cleared")]:
+            expect(b"llm-c> ")
+            vm.stdin.write(command + b"\r")
+            expect(reply)
+        expect(b"llm-c> ")
+        vm.stdin.write(b"/quit\r")
+    expect(b"Powering off...")
+    if vm.wait(timeout=15):
+        raise SystemExit(f"Shutdown failed: {log[-1024:]!r}")
+    print(log[log.index(b"Loading MODEL.BIN"):].decode(errors="replace"))
+    print("PASS: optical batch" if iso else "PASS: disk, serial editing, commands and shutdown")
+
+
+image, firmware = map(pathlib.Path, sys.argv[1:])
+iso = image.suffix == ".iso"
+with tempfile.TemporaryDirectory() as tmp:
+    nvram = shutil.copyfile(firmware / "OVMF_VARS_4M.fd", tmp + "/vars.fd")
+    command = [
+        "qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-smp", "4",
+        "-m", "2048", "-nic", "none", "-display", "none", "-monitor", "none",
+        "-serial", "stdio", "-no-reboot",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}/OVMF_CODE_4M.fd",
+        "-drive", f"if=pflash,format=raw,file={nvram}",
+    ]
+    command += ["-cdrom", str(image)] if iso else [
+        "-drive", f"if=virtio,format=raw,readonly=on,file={image}"]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, bufsize=0) as vm:
+        try:
+            verify(vm, iso)
+        finally:
+            vm.kill()
