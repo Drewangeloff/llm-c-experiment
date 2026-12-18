@@ -534,7 +534,7 @@ static int draw(uint64_t *state) {
 }
 
 static char preview[4][77];
-static int pr,pc;
+static int pr,pc,sample_step;
 static void emit(Byte c) {
     if (!tui) { putchar(c); fflush(stdout); }
     else if (pr<4) {
@@ -547,6 +547,7 @@ static void emit(Byte c) {
 }
 
 static void generate(int step) {
+    sample_step=step;
     uint64_t seed=only ? rng : (UINT64_C(0x9e3779b97f4a7c15)^step)|1;
     if (!tui && !only) printf("--- sample @ step %d ---\n",step);
     memset(preview,0,sizeof preview);
@@ -582,7 +583,7 @@ static void pixel(Byte grid[9][70],int x,int y) {
 }
 
 static void frame(int step,float loss,float val,float gnorm,float lr,double dt,double elapsed) {
-    static float tr[140],va[140],lo=1e30f,hi,best=1e30f;
+    static float tr[140],va[140],lo=1e30f,hi,best=1e30f,latest;
     static int last=-1;
     int col=(int64_t)step*139/cfg.steps;
     if (step) {
@@ -590,7 +591,7 @@ static void frame(int step,float loss,float val,float gnorm,float lr,double dt,d
         tr[col]=loss;
         last=col;
     }
-    if (val>=0) { va[col]=val; best=fminf(best,val); }
+    if (val>=0) { latest=va[col]=val; best=fminf(best,val); }
     if (loss>0) { lo=fminf(lo,loss); hi=fmaxf(hi,loss); }
     if (val>0) { lo=fminf(lo,val); hi=fmaxf(hi,val); }
     if (hi==0) lo=0;
@@ -606,7 +607,7 @@ static void frame(int step,float loss,float val,float gnorm,float lr,double dt,d
     printf("\033[H Mini-GPT in C      %llu parameters    %d workers\033[K\n",
            (unsigned long long)cfg.count,workers);
     printf(" L=%d D=%d H=%d FF=%d V=%d   batch=%d sequence=%d\033[K\n",L,D,H,F,V,cfg.B,T);
-    printf(" Training loss and validation (+)    Best validation %.4f\033[K\n",best<1e30f ? best : 0);
+    printf(" Training loss   validation (+) %.4f   best %.4f\033[K\n",latest,best<1e30f ? best : 0);
     for (int y=0;y<9;y++) {
         printf("%6.3f |",hi-range*y/8);
         for (int x=0;x<70;x++) {
@@ -621,7 +622,7 @@ static void frame(int step,float loss,float val,float gnorm,float lr,double dt,d
     printf("] %3.0f%%  %.1fs\033[K\n",100.*step/cfg.steps,elapsed);
     printf(" Loss %.4f   gradient %.3f   lr %.6f    %.0f tok/s\033[K\n",
            loss,gnorm,lr,dt>0 ? N/dt : 0);
-    printf(" Live sample\033[K\n");
+    printf(" Live sample at step %d\033[K\n",sample_step);
     for (int i=0;i<4;i++) printf(" %s\033[K\n",preview[i]);
     fflush(stdout);
 }

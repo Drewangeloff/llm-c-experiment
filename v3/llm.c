@@ -8,7 +8,7 @@
 typedef unsigned char Byte;
 typedef uint32_t ID;
 enum { START=151644, END=151645, EOT=151643, NL=198, MASK=(1<<19)-1,
-       MAX_K=16384, T=4096, MAX_TOKENS=8192 };
+       MAX_K=16384, MAX_TOKENS=8192 };
 #ifndef FAST_Q8
 #define FAST_Q8 1
 #endif

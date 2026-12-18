@@ -2,7 +2,7 @@
 KVM ?= ../build/kvm
 PC_CC ?= gcc
 PCFLAGS = -Oz -ffreestanding -fno-pic -fno-pie -fno-stack-protector -mno-red-zone \
-          -fno-asynchronous-unwind-tables -ffp-contract=off -Wall
+          -fno-asynchronous-unwind-tables -ffp-contract=off -fno-math-errno -Wall
 .PHONY: multiboot pc-run pc-iso check-pc
 multiboot: $(BUILD)/llm.elf
 $(KVM)/config.mak:

@@ -34,8 +34,8 @@ def compare_scores(a, b):
     peak, mean = max(diff), sum(diff)/len(diff)
     cosine = sum(x*y for x, y in zip(a, b)) / math.sqrt(sum(x*x for x in a)*sum(y*y for y in b))
     print(f"First-step logits: max abs {peak:.7g}, mean abs {mean:.7g}, cosine {cosine:.9f}")
-    if not (peak <= 1 and mean <= 0.15 and cosine >= 0.999):
-        raise SystemExit("Logits outside tolerance (max 1, mean 0.15, cosine >= 0.999)")
+    if not (peak <= 1e-4 and mean <= 1e-5 and cosine >= 0.999999):
+        raise SystemExit("Logits outside tolerance (max 1e-4, mean 1e-5, cosine >= 0.999999)")
 
 
 def case(name, args, prompts, stdin=b"", scores=False, positions=None):

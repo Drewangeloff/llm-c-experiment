@@ -52,10 +52,10 @@ static int boot_options(char *s) {
             }
             if (*p || !*value || (*value == '.' && !value[1])) return 0;
             if (same(key,"temp")) temp = (float)f;
-            else if (f > 0 && f <= 1) topp = (float)f;
+            else if (f <= 1) topp = (float)f;
             else return 0;
         } else if (*p || p == value) return 0;
-        else if (same(key,"ctx") && x && x <= T) context = (int)x;
+        else if (same(key,"ctx") && x <= INT32_MAX) context = (int)x;
         else if (same(key,"threads") && x <= 64) threads = (int)x;
         else if (same(key,"max_tokens") && x <= 8192) limit = (int)x;
         else if (same(key,"seed")) seed = x ? x : 1;
@@ -122,8 +122,7 @@ static void answer(const char *s, int batch, int bench) {
     }
     uint64_t done = boot_us();
     say("\n");
-    if (!keep) position = 0;
-    else {
+    if (keep) {
         if (generated && generated == stop && position < context) forward(id,position++,0);
         if (!raw && position+2 < context) {
             forward(END,position++,0);
@@ -138,6 +137,7 @@ static void answer(const char *s, int batch, int bench) {
     stats(generated,generated > 1 ? generated-1 : generated,done-first);
     say(", cores="); num(mp ? threads : 1);
     say(") ctx="); num(position); say("/"); num(context); say("\n");
+    if (!keep) position = 0;
     if (batch) {
         say("[llm-c-os] boot   : ready "); decimal2(ready_us/10);
         say(" ms | boot->1st-tok "); decimal2(first/10); say(" ms\n");

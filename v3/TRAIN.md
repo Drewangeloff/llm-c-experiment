@@ -55,7 +55,8 @@ run `make -C v3 train BUILD=../build/v3-speed CFLAGS=-O3`.
   stores a 64-byte header, two 256-byte vocabulary tables and the flat FP32
   parameters. With both `--load` and `--data`, training starts from those
   weights with fresh AdamW moments, learning-rate schedule and RNG. Use
-  matching model widths divisible by 16 for the original assembly program.
+  a head width (dimension divided by heads) and hidden width divisible by
+  16 for the original assembly program.
   Its checkpoint format has no space for optimizer state.
 
 ## Verify the math
@@ -72,7 +73,7 @@ of a two-layer model, and checks the first clipped AdamW update. It also checks
 the checkpoint layout, validation, sampling, malformed input and byte-for-byte
 reproducibility at 1, 4 and 8 workers. With the original trainer it compares
 initialization, batches, all gradient and weight values, losses, rates and
-greedy generations from both checkpoints.
+greedy and seeded generations from both checkpoints.
 
 For a separate PyTorch comparison, run the original
 [verification harness](https://github.com/alesha-pro/llm.asm/blob/48feccbfd57cb669440f31ff64958d95bb8b848e/scripts/verify_train_ref.py)

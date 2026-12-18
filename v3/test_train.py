@@ -148,7 +148,7 @@ def check(root, exe, asm=None):
     plain = call(exe, *resume, "--plain")
     assert plain.count(b"val_loss=") == plain.count(b"--- sample @ step") == 3
     dashboard = call(exe, *resume, "--tui")
-    assert b"\033[H" in dashboard and "Live sample" in dashboard.decode()
+    assert b"\033[H" in dashboard and "Live sample at step 2" in dashboard.decode()
     broken = root / "bad"
     broken.write_bytes(contents[:-1])
     call(exe, "--load", broken, *sample, reject=True)
@@ -171,9 +171,10 @@ def check(root, exe, asm=None):
             print(f"C vs assembly {name} max absolute delta {delta:.4g}")
             assert delta < limit
         for checkpoint in (ref, ckpt):
-            args = ["--load", checkpoint, *sample, "--temp", "0"]
-            assert call(exe, *args) == call(asm, *args)
-        print("Cross-loading and greedy sampling passed in both directions")
+            for temp in ("0", ".8"):
+                args = ["--load", checkpoint, *sample, "--temp", temp, "--topp", ".9", "--seed", "1337"]
+                assert call(exe, *args) == call(asm, *args)
+        print("Cross-loading, greedy and seeded sampling passed in both directions")
 
 
 if __name__ == "__main__":
