@@ -1,0 +1,8 @@
+/llm
+/llm-q8
+/build/
+*.asmbin
+*.gguf
+*.img
+MODEL.BIN
+*.f32

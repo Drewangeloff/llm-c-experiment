@@ -1,0 +1,28 @@
+name: Check C builds
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build both terminal modes and the x64 UEFI app
+        run: |
+          make CC=clang llm llm-q8 efi
+          wc -c llm llm-q8 build/BOOTX64.EFI
+      - name: Test with the pinned Qwen checkpoint
+        run: |
+          python3 -m venv build/venv
+          build/venv/bin/pip install numpy
+          make model PYTHON=build/venv/bin/python
+          make check
+          ./llm-q8 -m model.asmbin --raw -p 'The capital of France is' -n 1 | grep -Fx ' Paris'
+      - name: Check memory and undefined behavior
+        run: |
+          clang -std=c11 -O2 -fno-math-errno -fsanitize=address,undefined -fno-sanitize-recover=all llm.c -o build/san
+          ./build/san -m model.asmbin --raw -p 'Hello' -n 2
