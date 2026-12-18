@@ -214,8 +214,12 @@ static float sine(double x) {
     return (float)(x*y);
 }
 
+#if defined(LLM_FAST) && !defined(EFI)
+static void rotate(float *x, const float *norm, int width, const float *sn, const float *cs) {
+#else
 static float sn[H/2], cs[H/2];
 static void rotate(float *x, const float *norm, int width) {
+#endif
     for (int h=0; h<width; h+=H) {
         float *p = x+h;
         rms(p,p,norm,H);
@@ -233,6 +237,9 @@ static void rotate(float *x, const float *norm, int width) {
     }
 }
 
+#if defined(LLM_FAST) && !defined(EFI)
+#include "prefill.h"
+#else
 static float keys[L][T][KV], values[L][T][KV], logits[V];
 static void forward(ID token, int pos, int predict) {
 #ifdef LLM_FAST
@@ -257,15 +264,10 @@ static void forward(ID token, int pos, int predict) {
         rms(z,x,norm,D);
 #ifdef LLM_FAST
         w = project(w,q,z,Q+2*KV,D);
-#ifdef EFI
         for (int i=0; i<KV; i++) {
             keys[l][pos][i] = q[Q+i];
             values[l][pos][i] = q[Q+KV+i];
         }
-#else
-        memcpy(keys[l][pos],q+Q,KV*sizeof(float));
-        memcpy(values[l][pos],q+Q+KV,KV*sizeof(float));
-#endif
 #else
         w = project(w,q,z,Q,D);
         w = project(w,keys[l][pos],z,KV,D);
@@ -296,11 +298,7 @@ static void forward(ID token, int pos, int predict) {
             for (int i=0; i<H; i++) att[h+i] = 0;
             for (int t=0; t<=pos; t++) {
                 float p = score[t]*inv;
-#if defined(LLM_FAST) && !defined(EFI)
-                for (int i=0; i<H; i++) att[h+i] = madd(p,values[l][t][kv+i],att[h+i]);
-#else
                 for (int i=0; i<H; i++) att[h+i] += p*values[l][t][kv+i];
-#endif
             }
         }
         w = project(w,z,att,D,Q);
@@ -324,6 +322,7 @@ static void forward(ID token, int pos, int predict) {
         project(embedding,logits,z,V,D);
     }
 }
+#endif
 
 static int same(const char *a, const char *b) {
     while (*a && *a == *b) a++, b++;
@@ -469,7 +468,16 @@ static int run(const Byte *data, size_t bytes) {
             fprintf(stderr,"\nGEN_TOKENS:");
         }
 #endif
+#if defined(LLM_FAST) && !defined(EFI)
+        for (int i=0; i<n; ) {
+            int count = n-i < PREFILL ? n-i : PREFILL;
+            forward_batch(ids+i,pos,count,i+count==n);
+            i += count;
+            pos += count;
+        }
+#else
         for (int i=0; i<n; i++) forward(ids[i],pos++,i==n-1);
+#endif
 #ifndef EFI
         if (dump) {
             FILE *fp = fopen(dump,"wbx");

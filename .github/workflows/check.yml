@@ -39,11 +39,19 @@ jobs:
           ref: 48feccbfd57cb669440f31ff64958d95bb8b848e
           path: build/upstream
           persist-credentials: false
+      - name: Fetch the first SIMD version for a paired timing comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Drewangeloff/llm-c-experiment
+          ref: 7fdeb6229e3954d3e5ad310cbd26dda658b9d41e
+          path: build/previous
+          persist-credentials: false
       - name: Compare native x86-64 generation with the original assembly
         run: |
           lscpu | grep -E 'Model name|^CPU\(s\)'
           make -C build/upstream inference FAST_Q8=1
-          python3 tests/bench.py build/upstream/build/asm-llm --threads 1 2 4 --rounds 3
+          make -C build/previous CC=gcc llm-fast
+          python3 tests/bench.py build/upstream/build/asm-llm --previous build/previous/llm-fast --threads 1 2 4 --rounds 3
       - name: Boot the multicore UEFI build on four emulated CPUs
         if: ${{ !cancelled() && hashFiles('model.asmbin') != '' }}
         run: |

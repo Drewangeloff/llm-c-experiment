@@ -28,12 +28,17 @@ SIMD ?= -mavx2 -mfma -mf16c
 endif
 ifneq ($(shell uname -s),Darwin)
 PARALLEL ?= -fopenmp
-FASTFLAGS ?= -Os -fno-asynchronous-unwind-tables -ffp-contract=off
+FASTFLAGS ?= -Os -fno-plt -fno-asynchronous-unwind-tables -ffp-contract=off
 endif
 FASTFLAGS ?= -O3 -fno-unroll-loops -ffp-contract=on
 
-llm-fast: llm.c fast.h neon.h avx2.h
+FAST_SRC = llm.c fast.h prefill.h neon.h avx2.h
+llm-fast: $(FAST_SRC)
 	$(CC) $(COMMON) $(FASTFLAGS) $(SIMD) $(PARALLEL) -DFAST_Q8=1 -DLLM_FAST $< -o $@ $(LDFLAGS) -lm
+
+build/llm-single: $(FAST_SRC)
+	mkdir -p build
+	$(CC) $(COMMON) $(FASTFLAGS) $(SIMD) $(PARALLEL) -DFAST_Q8=1 -DLLM_FAST -DPREFILL=1 $< -o $@ $(LDFLAGS) -lm
 
 .PHONY: efi efi-fast image image-fast boot boot-fast check clean model
 model: model.asmbin
@@ -81,10 +86,11 @@ check-simd: tests/simd.c neon.h avx2.h
 	$(CC) $(COMMON) $(FASTFLAGS) $(SIMD) $< -o build/simd -lm
 	./build/simd
 
-check-fast: llm-fast check-simd
+check-fast: llm-fast check-simd build/llm-single
 	sh tests/check.sh ./llm-fast "$(MODEL)"
 	sh tests/fast.sh ./llm-fast "$(MODEL)"
+	python3 tests/prefill.py --model "$(MODEL)"
 
 clean:
-	rm -f llm llm-q8 llm-fast build/simd build/llm.obj $(BOOT) build/chat.img
+	rm -f llm llm-q8 llm-fast build/llm-single build/simd build/llm.obj $(BOOT) build/chat.img
 	rm -f build/fast/llm.obj $(FASTBOOT) build/fast.img
