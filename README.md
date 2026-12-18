@@ -6,7 +6,7 @@ A tiny C11 port of the Qwen3-0.6B chat demo from [Alexey Fateev’s llm.asm](htt
 
 [llm.c](llm.c) reads the tokenizer and quantized weights, runs all 28 transformer layers, and streams the generated text. [efi.h](efi.h) adds firmware file and console I/O. The original builds use one core. The optional **multicore builds** use C SIMD intrinsics. There’s no C++, handwritten assembly, ML runtime, or inference service.
 
-In a 64-token test on an M3 Max, `llm-fast -t 8` reached **96.7% of assembly throughput**. On a Linux x86-64 VM, the fastest C run used two workers and reached **80.7%** of assembly throughput at the same setting. See the [size and speed comparison with llm.asm](BENCHMARKS.md) for timings, build flags and accuracy checks.
+On an M3 Max, the fast build processed a 64-token prompt and returned its first token in **103 ms**, down from **458 ms** in our first multicore version. See the [size and speed comparison with llm.asm](BENCHMARKS.md) for separate prompt, generation and chat measurements.
 
 ## Try it in a terminal
 
@@ -38,7 +38,9 @@ make check-fast
 
 The CPU needs AArch64 DotProd (including Apple Silicon) or x86-64 AVX2, FMA and F16C. The Makefile selects instructions at build time. Use the original `make` target on older CPUs. `-t` accepts 1–64 worker partitions and defaults to the online CPU count capped at eight. The system chooses how many threads run simultaneously. Try `-t 1`, `-t 4` and `-t 8` on your machine.
 
-[fast.h](fast.h) quantizes each input once and distributes complete matrix rows across workers using libdispatch on macOS and OpenMP on Linux. Combining the three attention projections and the two feed-forward projections cuts seven worker launches per layer to four. The [Arm](neon.h) and [x86](avx2.h) kernels accumulate four 32-element blocks in parallel.
+[fast.h](fast.h) quantizes each input once and distributes complete matrix rows across workers using libdispatch on macOS and OpenMP on Linux. Combining the three attention projections and the two feed-forward projections cuts seven matrix passes per layer to four. The [Arm](neon.h) and [x86](avx2.h) kernels accumulate four 32-element blocks in parallel.
+
+[Prompt processing](prefill.h) reuses each weight row for up to 32 input tokens on Apple Silicon and eight elsewhere. Each token can only attend to its own position and earlier ones. Workers share attention work across key/value heads when there is enough to do. Generation still runs one token at a time.
 
 ## Boot without a host OS
 
@@ -66,11 +68,11 @@ These are complete executable sizes from Apple Clang 17 and LLD 19 for UEFI. The
 | `make efi-fast` | x86-64 UEFI, SSE2 and MP Services | 8,192 |
 | `make` | macOS arm64, system C library | 34,096 |
 | `make llm-q8` | macOS arm64, 8-bit activations | 34,232 |
-| `make llm-fast` | macOS arm64, DotProd and libdispatch | 34,376 |
+| `make llm-fast` | macOS arm64, batched prompts, DotProd and libdispatch | 34,424 |
 
 Run `make check` after `make model` to test real generation, raw completion, multi-turn recall, history reset and rejection of invalid inputs.
 
-`make check-simd` checks the hosted SIMD kernels against scalar arithmetic without model weights. `make check-fast` adds real-model tests and compares generated IDs and first-step logits across one, three and seven worker partitions.
+`make check-simd` checks the hosted SIMD kernels against scalar arithmetic without model weights. `make check-fast` adds real-model tests, including a Python 3 comparison against a build that processes one prompt token at a time. It checks all first-step scores, generated token IDs, text, partial batches, a full context and two chat turns.
 
 - The small build uses FP32 activations. For `What is 2+2?`, all eight greedy tokens matched the [NumPy reference](https://github.com/alesha-pro/llm.asm/blob/3aa1d9f97824f953baee71ab0382a45f6e2260a0/scripts/verify_ref.py). The maximum absolute difference across 151,936 first-step logits was 0.000051.
 - The optional `llm-q8` build quantizes activations in blocks of 32. It matched eight out of eight tokens from the [ARM64 assembly engine](https://github.com/alesha-pro/llm.asm/tree/3aa1d9f97824f953baee71ab0382a45f6e2260a0/01-qwen3-inference/arm64) on both the arithmetic prompt and the raw prompt `The capital of France is`. The arithmetic prompt’s first-step logits matched byte for byte. Different rounding or activation modes can change later tokens.
