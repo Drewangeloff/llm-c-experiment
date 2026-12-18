@@ -20,24 +20,7 @@ static int threads;
 #endif
 _Static_assert(PREFILL >= 1 && PREFILL <= 32, "PREFILL must be 1..32");
 static inline int8_t nearest(float v) { return (int8_t)__builtin_nearbyintf(v); }
-#ifdef __APPLE__
-#include <dispatch/dispatch.h>
-#elif !defined(_OPENMP)
-#error "Enable OpenMP for llm-fast on Linux"
-#endif
-
-/* Both backends return only after all output ranges are complete. */
-static void parallel(int count, void *arg, void (*fn)(void *, size_t)) {
-    if (count == 1) fn(arg,0);
-    else {
-#ifdef __APPLE__
-        dispatch_apply_f(count,DISPATCH_APPLY_AUTO,arg,fn);
-#else
-#pragma omp parallel for num_threads(count) schedule(static)
-        for (int i=0; i<count; i++) fn(arg,i);
-#endif
-    }
-}
+#include "workers.h"
 #else
 #define PREFILL 1
 #endif

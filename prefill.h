@@ -77,7 +77,7 @@ static void forward_batch(const ID *tokens, int pos, int n, int predict) {
             }
         }
         int parts = threads < HEADS ? threads : HEADS;
-        Attention a = {l,pos,n,n*(pos+n) < 128 ? 1 : parts};
+        Attention a = {l,pos,n,n*(pos+n) < 8 ? 1 : parts};
         parallel(a.parts,&a,attend);
         w = project(w,z,att,D,Q,n);
         for (int i=0; i<n*D; i++) x[i] += z[i];

@@ -1,4 +1,7 @@
 /* Qwen3-0.6B, llm.asm Q8_0 layout. Same decoder for the terminal and UEFI. */
+#if defined(LLM_FAST) && defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <stddef.h>
 #include <stdint.h>
 
@@ -153,8 +156,12 @@ static float dot(const float *x, const float *y, int n) {
     /* Preserve the reduction order before rounding the next activation. */
     float a[32] = {0};
 #if defined(LLM_FAST) && !defined(EFI)
-    for (int i=0; i<n; i+=32)
+    for (int i=0; i<n; i+=32) {
+#ifdef __clang__
+#pragma clang loop unroll(full)
+#endif
         for (int k=0; k<32; k++) a[k] = __builtin_fmaf(x[i+k],y[i+k],a[k]);
+    }
 #else
     for (int i=0; i<n; i++) a[i%32] += x[i]*y[i];
 #endif
@@ -342,8 +349,14 @@ static float temp, topp = .95f;
 static uint64_t seed = 42;
 #endif
 
+#if defined(LLM_FAST) && !defined(EFI) && defined(__clang__)
+#define COMPACT __attribute__((minsize))
+#else
+#define COMPACT
+#endif
+
 /* Merge the lowest ranked adjacent pair, breaking ties to the left. */
-static int encode(const char *s) {
+static COMPACT int encode(const char *s) {
     int begin = 0, n = 0;
 #ifndef EFI
     if (csv) {
@@ -400,7 +413,25 @@ static int encode(const char *s) {
 
 static ID next(void) {
     ID best = 0;
+#if defined(LLM_FAST) && !defined(EFI)
+    /* Independent maxima let the compiler vectorize the vocabulary scan.
+     * Find the first matching ID to preserve greedy tie breaking. */
+    _Static_assert(V % 16 == 0, "incomplete logit group");
+    float high[16];
+    for (int j=0; j<16; j++) high[j] = logits[0];
+    for (int i=0; i<V; i+=16) {
+#ifdef __clang__
+#pragma clang loop unroll(full)
+#endif
+        for (int j=0; j<16; j++)
+            high[j] = logits[i+j] > high[j] ? logits[i+j] : high[j];
+    }
+    float top = high[0];
+    for (int j=1; j<16; j++) if (high[j] > top) top = high[j];
+    if (top > logits[0]) while (logits[best] != top) best++;
+#else
     for (ID i=1; i<V; i++) if (logits[i] > logits[best]) best = i;
+#endif
 #ifndef EFI
     if (temp > 0) {
         /* The original --topp uses a relative cutoff, then samples in ID order. */
@@ -420,7 +451,7 @@ static ID next(void) {
     return best;
 }
 
-static int run(const Byte *data, size_t bytes) {
+static COMPACT int run(const Byte *data, size_t bytes) {
     if (!context) context = T;
     if (!load(data,bytes)) {
         say("Invalid Qwen3-0.6B model.\n");
@@ -469,6 +500,7 @@ static int run(const Byte *data, size_t bytes) {
         }
 #endif
 #if defined(LLM_FAST) && !defined(EFI)
+        start_team();
         for (int i=0; i<n; ) {
             int count = n-i < PREFILL ? n-i : PREFILL;
             forward_batch(ids+i,pos,count,i+count==n);
@@ -483,6 +515,9 @@ static int run(const Byte *data, size_t bytes) {
             FILE *fp = fopen(dump,"wbx");
             if (!fp || fwrite(logits,sizeof logits,1,fp)!=1 || fclose(fp)) {
                 perror(dump);
+#ifdef LLM_FAST
+                stop_team();
+#endif
                 return 4;
             }
             dump = NULL;
@@ -506,6 +541,9 @@ static int run(const Byte *data, size_t bytes) {
             forward(END,pos++,0);
             forward(NL,pos++,0);
         }
+#if defined(LLM_FAST) && !defined(EFI)
+        stop_team();
+#endif
     } while (chat);
     return 0;
 }
@@ -523,7 +561,7 @@ static int usage(int error) {
     return error;
 }
 
-int main(int argc, char **argv) {
+COMPACT int main(int argc, char **argv) {
     const char *model = NULL;
     for (int i=1; i<argc; i++) {
         const char *a = argv[i];

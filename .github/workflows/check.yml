@@ -32,6 +32,9 @@ jobs:
         run: |
           clang -std=c11 -O2 -fno-math-errno -fsanitize=address,undefined -fno-sanitize-recover=all llm.c -o build/san
           ./build/san -m model.asmbin --raw -p 'Hello' -n 2
+          clang -std=c11 -O2 -fno-math-errno -ffp-contract=off -mavx2 -mfma -mf16c -pthread \
+            -DFAST_Q8=1 -DLLM_FAST -fsanitize=address,undefined -fno-sanitize-recover=all llm.c -o build/san-fast
+          ./build/san-fast -m model.asmbin -t 3 -p 'What is 2+2?' -n 8 | grep -Fx '2 + 2 = 4.'
       - name: Fetch the original assembly release for comparison
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,11 +42,11 @@ jobs:
           ref: 48feccbfd57cb669440f31ff64958d95bb8b848e
           path: build/upstream
           persist-credentials: false
-      - name: Fetch the first SIMD version for a paired timing comparison
+      - name: Fetch the batched C version for a paired timing comparison
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Drewangeloff/llm-c-experiment
-          ref: 7fdeb6229e3954d3e5ad310cbd26dda658b9d41e
+          ref: e557f8abc211ecf0e36502ec03f7648065e923cf
           path: build/previous
           persist-credentials: false
       - name: Compare native x86-64 generation with the original assembly
