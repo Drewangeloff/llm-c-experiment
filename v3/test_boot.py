@@ -25,7 +25,8 @@ def verify(vm, batch):
             if not block:
                 raise SystemExit(f"QEMU exited before {marker!r}: {log[-2048:]!r}")
             log.extend(block)
-            if any(s in log for s in (b"falling back", b"Invalid ", b"Cannot read", b"Requires AVX2")):
+            if any(s in log for s in (b"falling back", b"Invalid ", b"Cannot read",
+                                     b"Requires AVX2", b"Unhandled exception", b"ASSERTION FAIL")):
                 raise SystemExit(f"Boot failure: {log[-2048:]!r}")
         cursor = at + len(marker)
 

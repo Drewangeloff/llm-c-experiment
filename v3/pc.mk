@@ -13,10 +13,14 @@ $(BUILD)/llm.elf: pc.mk pc_start.c pc.h pc_io.h pc_chat.h llm.c encode.h qmath.h
 	$(PC_CC) $(PCFLAGS) -std=gnu11 -mno-sse -mno-sse2 -I$(KVM)/lib -I$(KVM)/lib/x86 \
 	    -c pc_start.c -o $(BUILD)/start.o
 	$(PC_CC) $(PCFLAGS) -std=c11 -mavx2 -mfma -mf16c -DEFI -DPC -DFAST_Q8=$(FAST_Q8) -c llm.c -o $(BUILD)/pc.o
+	# Retain the runtime's indirect exception table during section collection.
+	sed 's/[*](\.data\.ex)/KEEP(*(.data.ex))/' $(KVM)/x86/flat.lds > $(BUILD)/pc.lds
 	ld -m elf_x86_64 -no-pie -z noexecstack --gc-sections --wrap=setup_libcflat --wrap=__setup_args \
 	    --wrap=setup_multiboot --wrap=fwcfg_get_nb_cpus \
-	    -T $(KVM)/x86/flat.lds -o $(BUILD)/pc64.elf $(KVM)/x86/cstart64.o \
+	    -T $(BUILD)/pc.lds -o $(BUILD)/pc64.elf $(KVM)/x86/cstart64.o \
 	    $(BUILD)/start.o $(BUILD)/pc.o $(KVM)/lib/libcflat.a
+	# The startup CPU probe depends on its exception handlers, even under TCG.
+	nm $(BUILD)/pc64.elf | awk '/ exception_table_start$$/{s=$$1} / exception_table_end$$/{e=$$1} END{exit !(s && e && s!=e)}'
 	objcopy -S -O elf32-i386 $(BUILD)/pc64.elf $@
 	grub-file --is-x86-multiboot $@
 	wc -c $@

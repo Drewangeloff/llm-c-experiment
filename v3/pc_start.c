@@ -33,8 +33,11 @@ unsigned __wrap_fwcfg_get_nb_cpus(void)
         }
     }
     if (!n) n=__real_fwcfg_get_nb_cpus();
+    /* The runtime waits for exact equality. A transient snapshot could
+     * miss a processor that is still starting. Prefer the firmware count. */
+    if (n && n<=MAX_TEST_CPUS) return n;
     u64 start=rdtsc();
-    while ((unsigned)atomic_read(&cpu_online_count)!=n && rdtsc()-start<500000000) pause();
+    while (rdtsc()-start<500000000) pause();
     return atomic_read(&cpu_online_count);
 }
 
