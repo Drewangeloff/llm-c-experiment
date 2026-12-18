@@ -1,19 +1,24 @@
-/* Hosted only. The Q8 checkpoint stores each row followed by its scales.
+/* The Q8 checkpoint stores each row followed by its scales.
  * Split work between complete rows; a row's reduction never spans workers. */
-#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+static int threads;
+#if defined(EFI)
+#include "efi_fast.h"
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
 #include "neon.h"
 #elif defined(__AVX2__) && defined(__FMA__) && defined(__F16C__)
 #include "avx2.h"
 #else
 #error "llm-fast needs AArch64 DotProd or x86-64 AVX2, FMA and F16C"
 #endif
+#ifndef EFI
+static inline int8_t nearest(float v) { return (int8_t)__builtin_nearbyintf(v); }
 #ifdef __APPLE__
 #include <dispatch/dispatch.h>
 #elif !defined(_OPENMP)
 #error "Enable OpenMP for llm-fast on Linux"
 #endif
+#endif
 
-static int threads;
 typedef struct {
     const int8_t *rows;
     float *out;
@@ -47,15 +52,17 @@ static const Byte *project(const Byte *w, float *out, const float *in, int rows,
         if (peak >= 0x1p-121f) {
             float mul = 127/peak;
             for (int i=j; i<j+32; i++)
-                p.vec[i] = (int8_t)__builtin_nearbyintf(in[i]*mul);
+                p.vec[i] = nearest(in[i]*mul);
         } else {
             for (int i=j; i<j+32; i++)
-                p.vec[i] = peak ? (int8_t)__builtin_nearbyintf(in[i]/peak*127) : 0;
+                p.vec[i] = peak ? nearest(in[i]/peak*127) : 0;
         }
     }
     if (threads == 1) multiply(&p,0);
     else {
-#ifdef __APPLE__
+#ifdef EFI
+        dispatch_efi(&p);
+#elif defined(__APPLE__)
         dispatch_apply_f(threads,DISPATCH_APPLY_AUTO,&p,multiply);
 #else
 #pragma omp parallel for num_threads(threads) schedule(static)

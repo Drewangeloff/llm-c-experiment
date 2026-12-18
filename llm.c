@@ -152,7 +152,7 @@ static float dot(const float *x, const float *y, int n) {
 #if FAST_Q8
     /* Preserve the reduction order before rounding the next activation. */
     float a[32] = {0};
-#ifdef LLM_FAST
+#if defined(LLM_FAST) && !defined(EFI)
     for (int i=0; i<n; i+=32)
         for (int k=0; k<32; k++) a[k] = __builtin_fmaf(x[i+k],y[i+k],a[k]);
 #else
@@ -173,21 +173,29 @@ static void rms(float *out, const float *x, const float *weight, int n) {
     for (int i=0; i<n; i++) out[i] = x[i]*s*weight[i];
 }
 
+/* GCC and Clang differ on which intermediate products may be rounded.
+ * Specify the single-rounding steps used by the assembly decoder. */
+#if defined(LLM_FAST) && !defined(EFI)
+#define madd(a,b,c) __builtin_fmaf((a),(b),(c))
+#else
+#define madd(a,b,c) ((a)*(b)+(c))
+#endif
+
 /* Only exp(x <= 0) is needed. Reduce to +/- log(2)/2 before the series. */
 static float negexp(float x) {
     if (!(x > -87)) return 0;
     int k = (int)(x*1.44269504f - .5f);
     union { uint32_t u; float f; } power = { (uint32_t)(k+127)<<23 };
 #if FAST_Q8
-    x -= k*0.693359375f;
-    x += k*0.000212194440f;
+    x = madd(k,-0.693359375f,x);
+    x = madd(k,0.000212194440f,x);
     float y = 1.f/720;
-    y = y*x + 1.f/120;
-    y = y*x + 1.f/24;
-    y = y*x + 1.f/6;
-    y = y*x + .5f;
-    y = y*x + 1;
-    y = y*x + 1;
+    y = madd(y,x,1.f/120);
+    y = madd(y,x,1.f/24);
+    y = madd(y,x,1.f/6);
+    y = madd(y,x,.5f);
+    y = madd(y,x,1);
+    y = madd(y,x,1);
 #else
     x = (float)(x - k*0.6931471805599453);
     float y = 1;
@@ -214,8 +222,13 @@ static void rotate(float *x, const float *norm, int width) {
         for (int i=0; i<H/2; i++) {
             float a = p[i], b = p[i+H/2];
             float u = a*cs[i], v = b*cs[i];
+#if defined(LLM_FAST) && !defined(EFI)
+            p[i] = madd(-b,sn[i],u);
+            p[i+H/2] = madd(a,sn[i],v);
+#else
             p[i] = u - b*sn[i];
             p[i+H/2] = v + a*sn[i];
+#endif
         }
     }
 }
@@ -244,8 +257,15 @@ static void forward(ID token, int pos, int predict) {
         rms(z,x,norm,D);
 #ifdef LLM_FAST
         w = project(w,q,z,Q+2*KV,D);
+#ifdef EFI
+        for (int i=0; i<KV; i++) {
+            keys[l][pos][i] = q[Q+i];
+            values[l][pos][i] = q[Q+KV+i];
+        }
+#else
         memcpy(keys[l][pos],q+Q,KV*sizeof(float));
         memcpy(values[l][pos],q+Q+KV,KV*sizeof(float));
+#endif
 #else
         w = project(w,q,z,Q,D);
         w = project(w,keys[l][pos],z,KV,D);
@@ -276,7 +296,11 @@ static void forward(ID token, int pos, int predict) {
             for (int i=0; i<H; i++) att[h+i] = 0;
             for (int t=0; t<=pos; t++) {
                 float p = score[t]*inv;
+#if defined(LLM_FAST) && !defined(EFI)
+                for (int i=0; i<H; i++) att[h+i] = madd(p,values[l][t][kv+i],att[h+i]);
+#else
                 for (int i=0; i<H; i++) att[h+i] += p*values[l][t][kv+i];
+#endif
             }
         }
         w = project(w,z,att,D,Q);
@@ -404,6 +428,9 @@ static int run(const Byte *data, size_t bytes) {
         return 2;
     }
     int pos = 0;
+#if defined(LLM_FAST) && defined(EFI)
+    init_workers();
+#endif
     if (chat) say("Qwen3-0.6B   /clear  /think  /nothink  /quit\n");
     do {
         static char buf[8193];

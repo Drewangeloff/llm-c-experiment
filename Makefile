@@ -4,6 +4,7 @@ LLD ?= lld-link
 CFLAGS ?= -Oz
 COMMON = -std=c11 -Wall -Wextra -fno-math-errno
 BOOT = build/BOOTX64.EFI
+FASTBOOT = build/fast/BOOTX64.EFI
 MODEL ?= model.asmbin
 QEMU ?= qemu-system-x86_64
 OVMF ?= /usr/share/ovmf/OVMF.fd
@@ -27,38 +28,49 @@ SIMD ?= -mavx2 -mfma -mf16c
 endif
 ifneq ($(shell uname -s),Darwin)
 PARALLEL ?= -fopenmp
+FASTFLAGS ?= -Os -fno-asynchronous-unwind-tables -ffp-contract=off
 endif
 FASTFLAGS ?= -O3 -fno-unroll-loops -ffp-contract=on
 
 llm-fast: llm.c fast.h neon.h avx2.h
-	$(CC) $(COMMON) $(FASTFLAGS) $(SIMD) $(PARALLEL) -DFAST_Q8=1 -DLLM_FAST $< -o $@ $(LDFLAGS)
+	$(CC) $(COMMON) $(FASTFLAGS) $(SIMD) $(PARALLEL) -DFAST_Q8=1 -DLLM_FAST $< -o $@ $(LDFLAGS) -lm
 
-.PHONY: efi image boot check clean model
+.PHONY: efi efi-fast image image-fast boot boot-fast check clean model
 model: model.asmbin
 
 model.asmbin:
 	sh model.sh
 
 efi: $(BOOT)
+efi-fast: $(FASTBOOT)
 
-$(BOOT): llm.c efi.h
-	mkdir -p build
-	$(CLANG) --target=x86_64-pc-windows-msvc $(COMMON) $(CFLAGS) -DEFI \
-	    -ffreestanding -fno-builtin -mno-red-zone -mno-stack-arg-probe -c $< -o build/llm.obj
+$(FASTBOOT): EFI_FEATURES = -DFAST_Q8=1 -DLLM_FAST
+$(BOOT) $(FASTBOOT): llm.c efi.h
+	mkdir -p $(@D)
+	$(CLANG) --target=x86_64-pc-windows-msvc $(COMMON) $(CFLAGS) -DEFI $(EFI_FEATURES) \
+	    -ffreestanding -fno-builtin -mno-red-zone -mno-stack-arg-probe -c $< -o $(@D)/llm.obj
 	$(LLD) /nodefaultlib /subsystem:efi_application /entry:efi_main /opt:ref \
-	    /merge:.rdata=.text /timestamp:0 /out:$@ build/llm.obj
+	    /merge:.rdata=.text /timestamp:0 /out:$@ $(@D)/llm.obj
 	wc -c $@
+$(FASTBOOT): fast.h efi_fast.h
 
+image boot: IMG = build/chat.img
+image-fast boot-fast: IMG = build/fast.img
 image: $(BOOT)
+image-fast: $(FASTBOOT)
+image image-fast:
 	test -s "$(MODEL)"
-	mformat -i build/chat.img -F -T 1433600 -C ::
-	mmd -i build/chat.img ::/EFI ::/EFI/BOOT
-	mcopy -i build/chat.img $(BOOT) ::/EFI/BOOT/BOOTX64.EFI
-	mcopy -i build/chat.img "$(MODEL)" ::/MODEL.BIN
+	mformat -i $(IMG) -F -T 1433600 -C ::
+	mmd -i $(IMG) ::/EFI ::/EFI/BOOT
+	mcopy -i $(IMG) $< ::/EFI/BOOT/BOOTX64.EFI
+	mcopy -i $(IMG) "$(MODEL)" ::/MODEL.BIN
 
 boot: image
-	$(QEMU) -machine q35 -cpu max -m 2048 -bios "$(OVMF)" -display none -serial stdio \
-	    -monitor none -nic none -drive format=raw,file=build/chat.img,readonly=on,if=virtio
+boot-fast: image-fast
+boot-fast: SMP = -smp 4
+boot boot-fast:
+	$(QEMU) -machine q35 -cpu max $(SMP) -m 2048 -bios "$(OVMF)" -display none -serial stdio \
+	    -monitor none -nic none -drive format=raw,file=$(IMG),readonly=on,if=virtio
 
 check: llm
 	sh tests/check.sh ./llm "$(MODEL)"
@@ -75,3 +87,4 @@ check-fast: llm-fast check-simd
 
 clean:
 	rm -f llm llm-q8 llm-fast build/simd build/llm.obj $(BOOT) build/chat.img
+	rm -f build/fast/llm.obj $(FASTBOOT) build/fast.img

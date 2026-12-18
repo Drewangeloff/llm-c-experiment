@@ -18,7 +18,10 @@ done
 for t in 1 3 7; do
     "$app" -t "$t" -m "$model" --raw -p 'The capital of France is' -n 8 \
         --dump-logits "$tmp/$t.f32" --print-tokens >"$tmp/$t.out" 2>"$tmp/$t.ids"
-    grep -Fx ' Paris, and the capital of Italy is' "$tmp/$t.out"
+    grep -Fx ' Paris, and the capital of Italy is' "$tmp/$t.out" || {
+        cat "$tmp/$t.out" "$tmp/$t.ids" >&2
+        exit 1
+    }
     test "$(wc -c < "$tmp/$t.f32")" -eq 607744
     cmp "$tmp/1.f32" "$tmp/$t.f32"
     cmp "$tmp/1.ids" "$tmp/$t.ids"

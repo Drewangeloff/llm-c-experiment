@@ -14,10 +14,10 @@ jobs:
       - name: Install the UEFI linker and assembler
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends lld nasm
+          sudo apt-get install -y --no-install-recommends lld nasm mtools qemu-system-x86 ovmf
       - name: Build the terminal modes and the x64 UEFI app
         run: |
-          make CC=clang llm llm-q8 efi
+          make CC=clang llm llm-q8 efi efi-fast
           make CC=gcc llm-fast
           wc -c llm llm-q8 llm-fast build/BOOTX64.EFI
       - name: Test with the pinned Qwen checkpoint
@@ -44,3 +44,8 @@ jobs:
           lscpu | grep -E 'Model name|^CPU\(s\)'
           make -C build/upstream inference FAST_Q8=1
           python3 tests/bench.py build/upstream/build/asm-llm --threads 1 2 --rounds 3
+      - name: Boot the multicore UEFI build on four emulated CPUs
+        if: ${{ !cancelled() && hashFiles('model.asmbin') != '' }}
+        run: |
+          make image-fast
+          python3 tests/boot.py
