@@ -11,22 +11,52 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the UEFI linker
+      - name: Install the UEFI linker, assembler and virtual machine
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends lld
-      - name: Build both terminal modes and the x64 UEFI app
+          sudo apt-get install -y --no-install-recommends lld nasm mtools qemu-system-x86 ovmf
+      - name: Build the terminal and x64 UEFI variants
         run: |
-          make CC=clang llm llm-q8 efi
-          wc -c llm llm-q8 build/BOOTX64.EFI
+          make CC=clang llm llm-q8 efi efi-fast
+          make CC=gcc llm-fast
+          wc -c llm llm-q8 llm-fast build/BOOTX64.EFI
       - name: Test with the pinned Qwen checkpoint
         run: |
           python3 -m venv build/venv
           build/venv/bin/pip install numpy
           make model PYTHON=build/venv/bin/python
           make check
+          make CC=gcc check-fast
           ./llm-q8 -m model.asmbin --raw -p 'The capital of France is' -n 1 | grep -Fx ' Paris'
       - name: Check memory and undefined behavior
         run: |
           clang -std=c11 -O2 -fno-math-errno -fsanitize=address,undefined -fno-sanitize-recover=all llm.c -o build/san
           ./build/san -m model.asmbin --raw -p 'Hello' -n 2
+          clang -std=c11 -O2 -fno-math-errno -ffp-contract=off -mavx2 -mfma -mf16c -pthread \
+            -DFAST_Q8=1 -DLLM_FAST -fsanitize=address,undefined -fno-sanitize-recover=all llm.c -o build/san-fast
+          ./build/san-fast -m model.asmbin -t 3 -p 'What is 2+2?' -n 8 | grep -Fx '2 + 2 = 4.'
+      - name: Fetch the original assembly release for comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: alesha-pro/llm.asm
+          ref: 48feccbfd57cb669440f31ff64958d95bb8b848e
+          path: build/upstream
+          persist-credentials: false
+      - name: Fetch the batched C version for a paired timing comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Drewangeloff/llm-c-experiment
+          ref: e557f8abc211ecf0e36502ec03f7648065e923cf
+          path: build/previous
+          persist-credentials: false
+      - name: Compare native x86-64 generation with the original assembly
+        run: |
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+          make -C build/upstream inference FAST_Q8=1
+          make -C build/previous CC=gcc llm-fast
+          python3 tests/bench.py build/upstream/build/asm-llm --previous build/previous/llm-fast --threads 1 2 4 --rounds 3
+      - name: Boot the multicore UEFI build on four emulated CPUs
+        if: ${{ !cancelled() && hashFiles('model.asmbin') != '' }}
+        run: |
+          make image-fast
+          python3 tests/boot.py

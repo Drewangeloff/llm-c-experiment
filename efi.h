@@ -10,6 +10,10 @@ typedef struct {
     Status (*protocol)(void *, const uint32_t *, void **);
     void *d[12];
     Status (*watchdog)(size_t, uint64_t, size_t, void *);
+#ifdef LLM_FAST
+    void *e[7];
+    Status (*locate)(const uint32_t *, void *, void **);
+#endif
 } Boot;
 typedef struct { void *reset; Status (*key)(void *, uint16_t *); void *ready; } Input;
 typedef struct { void *reset; Status (*print)(void *, const uint16_t *); } Output;
