@@ -6,7 +6,7 @@ A tiny C11 port of the Qwen3-0.6B chat demo from [Alexey Fateev’s llm.asm](htt
 
 [llm.c](llm.c) reads the tokenizer and quantized weights, runs all 28 transformer layers, and streams the generated text. [efi.h](efi.h) adds firmware file and console I/O. The original builds use one core. The optional **multicore builds** use C SIMD intrinsics. There’s no C++, handwritten assembly, ML runtime, or inference service.
 
-On an M3 Max, the fast build processed a 64-token prompt and returned its first token in **103 ms**, down from **458 ms** in our first multicore version. See the [size and speed comparison with llm.asm](BENCHMARKS.md) for separate prompt, generation and chat measurements.
+On an M3 Max with four workers, the fast C build generated **153.41 tokens/s** on a 64-token continuation. The faster of the two assembly builds reached **119.43 tokens/s**. Assembly led with one Mac worker and on both Linux x86-64 runners. For a separate 64-token prompt, eight C workers returned the first token in **96 ms**. See the [benchmarks](BENCHMARKS.md) for tests after the first token, Linux results and executable sizes.
 
 ## Try it in a terminal
 
@@ -28,17 +28,19 @@ Chat remembers earlier turns until you enter `/clear` or the 2,048-token context
 
 ## Try multicore inference
 
-After setting up the same model, use Apple Clang on macOS or GCC with OpenMP on Linux.
+After setting up the same model, use Apple Clang on macOS or GCC on Linux.
 
 ```sh
 make llm-fast
-./llm-fast -m model.asmbin -t 8 --chat
+./llm-fast -m model.asmbin -t 4 --chat
 make check-fast
 ```
 
-The CPU needs AArch64 DotProd (including Apple Silicon) or x86-64 AVX2, FMA and F16C. The Makefile selects instructions at build time. Use the original `make` target on older CPUs. `-t` accepts 1–64 worker partitions and defaults to the online CPU count capped at eight. The system chooses how many threads run simultaneously. Try `-t 1`, `-t 4` and `-t 8` on your machine.
+The CPU needs AArch64 DotProd (including Apple Silicon) or x86-64 AVX2, FMA and F16C. The Makefile selects instructions at build time. Use the original `make` target on older CPUs. `-t` accepts 1–64 worker partitions and defaults to the online CPU count capped at eight. Try `-t 1`, `-t 4` and `-t 8` on your machine. The fastest setting can differ between processing a long prompt and generating a reply.
 
-[fast.h](fast.h) quantizes each input once and distributes complete matrix rows across workers using libdispatch on macOS and OpenMP on Linux. Combining the three attention projections and the two feed-forward projections cuts seven matrix passes per layer to four. The [Arm](neon.h) and [x86](avx2.h) kernels accumulate four 32-element blocks in parallel.
+[fast.h](fast.h) quantizes each input once and distributes complete matrix rows across [POSIX threads](workers.h). Each chat turn reuses the same workers through all layers and generated tokens. They wait briefly between jobs, then sleep if the wait persists. The program joins them before reading the next prompt. If fewer threads are available, each takes additional partitions.
+
+Combining the three attention projections and the two feed-forward projections cuts seven matrix passes per layer to four. The [Arm](neon.h) and [x86](avx2.h) kernels accumulate four 32-element blocks in parallel.
 
 [Prompt processing](prefill.h) reuses each weight row for up to 32 input tokens on Apple Silicon and eight elsewhere. Each token can only attend to its own position and earlier ones. Workers share attention work across key/value heads when there is enough to do. Generation still runs one token at a time.
 
@@ -68,11 +70,11 @@ These are complete executable sizes from Apple Clang 17 and LLD 19 for UEFI. The
 | `make efi-fast` | x86-64 UEFI, SSE2 and MP Services | 8,192 |
 | `make` | macOS arm64, system C library | 34,096 |
 | `make llm-q8` | macOS arm64, 8-bit activations | 34,232 |
-| `make llm-fast` | macOS arm64, batched prompts, DotProd and libdispatch | 34,424 |
+| `make llm-fast` | macOS arm64, batched prompts, DotProd and POSIX threads | 34,536 |
 
 Run `make check` after `make model` to test real generation, raw completion, multi-turn recall, history reset and rejection of invalid inputs.
 
-`make check-simd` checks the hosted SIMD kernels against scalar arithmetic without model weights. `make check-fast` adds real-model tests, including a Python 3 comparison against a build that processes one prompt token at a time. It checks all first-step scores, generated token IDs, text, partial batches, a full context and two chat turns.
+`make check-simd check-hosted` checks the SIMD kernels, worker handoffs and greedy tie breaking without model weights. `make check-fast` adds real-model tests, including a Python 3 comparison against a build that processes one prompt token at a time. It checks all first-step scores, generated token IDs, text, partial batches, a full context and two chat turns.
 
 - The small build uses FP32 activations. For `What is 2+2?`, all eight greedy tokens matched the [NumPy reference](https://github.com/alesha-pro/llm.asm/blob/3aa1d9f97824f953baee71ab0382a45f6e2260a0/scripts/verify_ref.py). The maximum absolute difference across 151,936 first-step logits was 0.000051.
 - The optional `llm-q8` build quantizes activations in blocks of 32. It matched eight out of eight tokens from the [ARM64 assembly engine](https://github.com/alesha-pro/llm.asm/tree/3aa1d9f97824f953baee71ab0382a45f6e2260a0/01-qwen3-inference/arm64) on both the arithmetic prompt and the raw prompt `The capital of France is`. The arithmetic prompt’s first-step logits matched byte for byte. Different rounding or activation modes can change later tokens.
