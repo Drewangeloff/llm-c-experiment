@@ -9,6 +9,7 @@ SMP ?= 4
 RAM ?= 2048
 FAST_Q8 ?= 1
 export CMDLINE
+export VERIFY_OS
 
 .PHONY: os image os-iso os-run check-boot
 os: $(BUILD)/BOOTX64.EFI

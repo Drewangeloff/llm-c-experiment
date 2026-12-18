@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import os
+import runpy
 
 
 def verify(vm, batch):
@@ -24,7 +25,7 @@ def verify(vm, batch):
             if not block:
                 raise SystemExit(f"QEMU exited before {marker!r}: {log[-2048:]!r}")
             log.extend(block)
-            if any(s in log for s in (b"falling back", b"Invalid ", b"Cannot read")):
+            if any(s in log for s in (b"falling back", b"Invalid ", b"Cannot read", b"Requires AVX2")):
                 raise SystemExit(f"Boot failure: {log[-2048:]!r}")
         cursor = at + len(marker)
 
@@ -41,14 +42,24 @@ def verify(vm, batch):
         for command, reply in [(b"/help", b"Chat commands:"), (b"/think", b"think=1"),
                                (b"/nothink", b"think=0"), (b"/cleax\br", b"ctx=0/2048"),
                                (b"/new", b"history cleared"), (b"/reset", b"history cleared")]:
-            expect(b"llm-c> ")
+            expect(b"asm-llm> ")
             vm.stdin.write(command + b"\r")
             expect(reply)
-        expect(b"llm-c> ")
+        expect(b"asm-llm> ")
         vm.stdin.write(b"/quit\r")
-    expect(b"Powering off...")
+    expect(b"Powering off bare-metal VM...")
     if vm.wait(timeout=15):
         raise SystemExit(f"Shutdown failed: {log[-1024:]!r}")
+    if batch and os.getenv("VERIFY_OS"):
+        parse = runpy.run_path(os.environ["VERIFY_OS"])["parse_os_output"]
+        result = parse(bytes(log))
+        expected = dict(prompt_tokens="785,6722,315,9625,374", gen_tokens="12095",
+                        text=" Paris", cores=2, smp_online=4, prefill_tok=5, decode_tok=1,
+                        ctx_used=6, ctx_max=128)
+        for key, value in expected.items():
+            if result[key] != value:
+                raise SystemExit(f"Upstream OS parser: {key} expected {value!r}, got {result[key]!r}")
+        print("PASS: upstream verify_os.py parsed all output and timing markers")
     print(log[log.index(b"Loading MODEL.BIN"):].decode(errors="replace"))
     print("PASS:", mode or "UEFI", "batch" if batch else "serial editing, commands and shutdown")
 

@@ -131,15 +131,15 @@ static void answer(const char *s, int batch, int bench) {
     }
     if (print_tokens) { say("GEN_TOKENS:"); token_csv(generated); }
     color(10);
-    say("[llm-c-os] prefill: ");
+    say("[asm-llm-os] prefill: ");
     stats(n,n,pref-start);
-    say(")\n[llm-c-os] decode : ");
+    say(")\n[asm-llm-os] decode : ");
     stats(generated,generated > 1 ? generated-1 : generated,done-first);
     say(", cores="); num(mp ? threads : 1);
     say(") ctx="); num(position); say("/"); num(context); say("\n");
     if (!keep) position = 0;
     if (batch) {
-        say("[llm-c-os] boot   : ready "); decimal2(ready_us/10);
+        say("[asm-llm-os] boot   : ready "); decimal2(ready_us/10);
         say(" ms | boot->1st-tok "); decimal2(first/10); say(" ms\n");
     }
 }
@@ -159,7 +159,7 @@ static void chat_loop(void) {
     help();
     for (;;) {
         color(10);
-        say("\nllm-c> ");
+        say("\nasm-llm> ");
         color(15);
         if (!line(input,sizeof input)) return;
         char *s = input;
@@ -269,7 +269,7 @@ Status efi_main(void *image, SystemTable *st) {
     if (!load(data,bytes)) { say("Invalid Qwen3 model or insufficient memory.\n"); goto finish; }
     boot_init(bytes);
     chat_loop();
-    say("Powering off...\n");
+    say("Powering off bare-metal VM...\n");
     st->runtime->reset(2,0,0,NULL); /* EfiResetShutdown */
     error = 0;
     goto finish;

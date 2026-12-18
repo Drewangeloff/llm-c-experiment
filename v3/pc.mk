@@ -6,14 +6,15 @@ PCFLAGS = -Oz -ffreestanding -fno-pic -fno-pie -fno-stack-protector -mno-red-zon
 .PHONY: multiboot pc-run pc-iso check-pc
 multiboot: $(BUILD)/llm.elf
 $(KVM)/config.mak:
-	cd $(KVM) && ./configure --arch=x86_64 --disable-werror
+	cd $(KVM) && ./configure --arch=x86_64 --disable-werror --cflags=-ffunction-sections
 $(BUILD)/llm.elf: pc.mk pc_start.c pc.h pc_io.h pc_chat.h llm.c encode.h qmath.h boot_chat.h \
                   $(KVM)/config.mak $(BUILD)/.mode-$(FAST_Q8)
 	$(MAKE) -C $(KVM) -j4 x86/cstart64.o lib/libcflat.a
 	$(PC_CC) $(PCFLAGS) -std=gnu11 -mno-sse -mno-sse2 -I$(KVM)/lib -I$(KVM)/lib/x86 \
 	    -c pc_start.c -o $(BUILD)/start.o
-	$(PC_CC) $(PCFLAGS) -std=c11 -DEFI -DPC -DFAST_Q8=$(FAST_Q8) -c llm.c -o $(BUILD)/pc.o
-	ld -m elf_x86_64 -no-pie --wrap=setup_libcflat --wrap=__setup_args \
+	$(PC_CC) $(PCFLAGS) -std=c11 -mavx2 -mfma -mf16c -DEFI -DPC -DFAST_Q8=$(FAST_Q8) -c llm.c -o $(BUILD)/pc.o
+	ld -m elf_x86_64 -no-pie -z noexecstack --gc-sections --wrap=setup_libcflat --wrap=__setup_args \
+	    --wrap=setup_multiboot --wrap=fwcfg_get_nb_cpus \
 	    -T $(KVM)/x86/flat.lds -o $(BUILD)/pc64.elf $(KVM)/x86/cstart64.o \
 	    $(BUILD)/start.o $(BUILD)/pc.o $(KVM)/lib/libcflat.a
 	objcopy -S -O elf32-i386 $(BUILD)/pc64.elf $@

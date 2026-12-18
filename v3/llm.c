@@ -27,9 +27,6 @@ int _fltused;
 #endif
 #define parallel boot_parallel
 #define allocate boot_alloc
-/* Firmware may only enable SSE2. Do intermediate work in FP64 there. */
-#define ma(a,b,c) ((float)((double)(a)*(b)+(c)))
-#define mad(a,b,c) ((a)*(b)+(c))
 #else
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,9 +37,15 @@ int _fltused;
 #include <sys/stat.h>
 #include "../workers.h"
 #define allocate malloc
+static const char *csv;
+#endif
+#if defined(EFI) && !defined(PC)
+/* UEFI may only enable SSE2. Do intermediate work in FP64 there. */
+#define ma(a,b,c) ((float)((double)(a)*(b)+(c)))
+#define mad(a,b,c) ((a)*(b)+(c))
+#else
 #define ma __builtin_fmaf
 #define mad __builtin_fma
-static const char *csv;
 #endif
 
 typedef struct {

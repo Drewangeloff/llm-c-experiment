@@ -10,13 +10,13 @@ ifeq ($(shell uname -s),Darwin)
 LINK = -Wl,-dead_strip,-x,-no_data_const
 else
 COMMON += -fno-asynchronous-unwind-tables -fno-plt
-LINK = -Wl,-s,-z,noseparate-code,--build-id=none
+LINK = -Wl,-s,-z,noseparate-code,--build-id=none,--gc-sections
 endif
 ifeq ($(filter $(FAST_Q8),0 1),)
 $(error FAST_Q8 must be 0 or 1)
 endif
 
-.PHONY: all inference train check check-chat check-train sizes model
+.PHONY: all inference train check check-chat check-train sizes model tiny
 all: inference train os
 inference: $(BUILD)/llm
 train: $(BUILD)/train
@@ -40,5 +40,11 @@ check-train: train
 	$(PYTHON) test_train.py $(BUILD)/train $(ASM_TRAIN)
 sizes: all
 	wc -c $(BUILD)/llm $(BUILD)/BOOTX64.EFI $(BUILD)/train
+# Linux can load ELF programs with just the program headers. Keep the
+# normal copies so that tools which need section names can still use them.
+tiny: inference train
+	strip --strip-section-headers -o $(BUILD)/llm.tiny $(BUILD)/llm
+	strip --strip-section-headers -o $(BUILD)/train.tiny $(BUILD)/train
+	wc -c $(BUILD)/llm.tiny $(BUILD)/train.tiny
 include boot.mk
 include pc.mk

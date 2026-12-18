@@ -27,13 +27,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends lld nasm mtools xorriso qemu-system-x86 ovmf musl-tools
           make -C build/upstream inference os train
           wc -c build/upstream/build/asm-llm build/upstream/build/asm-llm-os.elf build/upstream/build/asm-gpt-train
-          make -C v3 CC=gcc sizes
+          make -C v3 CC=gcc sizes tiny
           make -C v3 BUILD=../build/v3-fp32 FAST_Q8=0 CC=gcc inference os
           make -C v3 BUILD=../build/v3-static CC=musl-gcc LDFLAGS=-static inference train
           file build/v3-static/*
           wc -c build/v3-static/*
       - name: Compare training, checkpoints and sampling across implementations
-        run: python3 v3/test_train.py build/v3/train build/upstream/build/asm-gpt-train
+        run: python3 v3/test_train.py build/v3/train.tiny build/upstream/build/asm-gpt-train
       - name: Prepare the pinned Q8 checkpoint
         if: ${{ !cancelled() && hashFiles('build/v3/llm') != '' }}
         run: |
@@ -43,13 +43,17 @@ jobs:
       - name: Compare prompts, generated IDs, logits and chat with the Linux assembly
         if: ${{ !cancelled() && hashFiles('model.asmbin') != '' }}
         run: |
-          python3 v3/test_chat.py build/v3/llm model.asmbin build/upstream/build/asm-llm
+          python3 v3/test_chat.py build/v3/llm.tiny model.asmbin build/upstream/build/asm-llm
           python3 v3/test_formats.py build/v3/llm model.asmbin
           build/v3-static/llm -m model.asmbin -t 2 -p 'What is 2+2?' -n 8 | grep -Fx '2 + 2 = 4.'
           build/v3-fp32/llm -m model.asmbin -t 2 --raw -p 'The capital of France is' -n 1 | grep -Fx ' Paris'
       - name: Boot both the interactive disk and the one-shot optical image
         if: ${{ !cancelled() && hashFiles('model.asmbin') != '' }}
-        run: make -C v3 check-boot
+        run: make -C v3 check-boot VERIFY_OS=../build/upstream/scripts/verify_os.py
+      - name: Compare all five original OS prompts on the hosted CPU engines
+        run: |
+          make -C v3 CC=gcc BUILD=../build/v3-speed CFLAGS=-O3 inference
+          python3 v3/test_prompts.py build/v3-speed/llm build/upstream/build/asm-llm model.asmbin build/upstream/scripts/verify_os.py
 
   multiboot:
     runs-on: ubuntu-24.04
